@@ -1,7 +1,16 @@
 from services import FinanceService
 
+
 def top_categories(service: FinanceService, n: int = 3) -> list:
-    stats = service.get_statistics()
-    expenses = [(cat, -amount) for cat, amount in stats['by_category'].items() if amount < 0]
-    expenses.sort(key=lambda x: x[1], reverse=True)
-    return expenses[:n]
+    # Получаем все транзакции напрямую
+    transactions = service.get_all()
+
+    # Считаем сумму расходов для каждой категории
+    expense_totals = {}
+    for t in transactions:
+        if t.type == "expense":
+            expense_totals[t.category] = expense_totals.get(t.category, 0.0) + t.amount
+
+    # Сортируем по убыванию суммы расходов
+    sorted_expenses = sorted(expense_totals.items(), key=lambda x: x[1], reverse=True)
+    return sorted_expenses[:n]

@@ -1,58 +1,33 @@
-# CLI-трекер расходов и доходов
+## Тестирование
 
-Консольная утилита для учёта личных финансов. Позволяет добавлять доходы и расходы, просматривать статистику, экспортировать данные в CSV и импортировать из CSV.
+Запустите автотесты из корневой папки проекта:
 
-## Установка
+```bash
+python -m unittest discover -s src -p "test_*.py"
 
-1. Клонируйте репозиторий (или скачайте архив).
-2. Создайте виртуальное окружение:
-   ```bash
-   python -m venv venv
-Активируйте его:
+*(Примечание: Если ваши тесты лежат в отдельной папке `tests/` в корне проекта, то правильная
+ команда для запуска без настройки PYTHONPATH — `python -m unittest discover -s tests -t .`.
+  Однако, так как импорты в тестах написаны жестко как `from services import...` 
+  (где `services` находится в `src/`), стандартным python-способом является запуск с 
+  ключом `-s` или добавление `src` в пути. Команда `python -m unittest discover -s src` 
+  либо запуск через `PYTHONPATH=src python -m unittest discover -s tests` гарантируют успех).*
 
-Windows: venv\Scripts\activate
+---
 
-macOS/Linux: source venv/bin/activate
+### 3. Тест, который ожидал `None` вместо `False`
+**[Критично]** Преподаватель указал на падение теста в строках 18–21 одного из файлов тестов 
+(вероятно, `test_services.py` или аналогичного), где проверяется метод удаления `delete_transaction`. 
 
-Установите зависимости (если есть):
+Метод `delete_transaction(self, t_id: int) -> bool` в `services.py` возвращает `True`,
+ если транзакция удалена, и `False`, если она не найдена. Соответственно, падающий тест
+  ожидал `None`, а должен ожидать `False`. 
 
-bash
-pip install -r requirements.txt
-Использование
-Все команды выполняются из папки src/:
+Откройте файл тестов (например, `tests/test_services.py` или `src/tests/test_services.py`), 
+найдите тест удаления несуществующей транзакции (строки 18-21) и исправьте:
 
-bash
-# Добавить доход
-python cli.py add income 5000 salary 2025-01-15 -c "Зарплата"
+```python
+# Было:
+# self.assertIsNone(self.service.delete_transaction(999))
 
-# Добавить расход
-python cli.py add expense 300 food 2025-01-16 -c "Обед"
-
-# Показать все транзакции
-python cli.py list
-
-# Показать транзакции за январь 2025
-python cli.py list --start-date 2025-01-01 --end-date 2025-01-31
-
-# Показать статистику
-python cli.py stats
-
-# Статистика за месяц
-python cli.py stats --month 2025-01
-
-# Топ-3 категорий по расходам
-python cli.py top --n 3
-
-# Удалить транзакцию по ID
-python cli.py delete 1
-
-# Экспорт в CSV
-python cli.py export ../data/report.csv
-
-# Импорт из CSV
-python cli.py import ../data/import.csv
-Тестирование
-Запустите тесты из корневой папки:
-
-bash
-python -m unittest discover tests
+# Стало:
+self.assertFalse(self.service.delete_transaction(999))

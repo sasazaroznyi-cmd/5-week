@@ -1,6 +1,7 @@
 import argparse
 import logging
 import sys
+import csv
 from pathlib import Path
 from datetime import datetime
 
@@ -20,6 +21,7 @@ logging.basicConfig(
         logging.StreamHandler()
     ]
 )
+
 
 def setup_parser():
     parser = argparse.ArgumentParser(description="CLI-трекер расходов и доходов")
@@ -54,6 +56,8 @@ def setup_parser():
     import_parser.add_argument("input", help="Путь к CSV-файлу")
 
     return parser
+
+
 def display_transactions(transactions, title="Транзакции"):
     if not transactions:
         print("Нет транзакций.")
@@ -62,6 +66,7 @@ def display_transactions(transactions, title="Транзакции"):
     for t in transactions:
         sign = "+" if t.type == "income" else "-"
         print(f"{t.id:3}. {t.date} {sign}{t.amount:8.2f}  {t.category}  {t.comment or ''}")
+
 
 def main():
     parser = setup_parser()
@@ -74,7 +79,8 @@ def main():
 
     try:
         if args.command == "add":
-            if not (validate_type(args.type) and validate_amount(args.amount) and validate_category(args.category) and validate_date(args.date)):
+            if not (validate_type(args.type) and validate_amount(args.amount) and validate_category(
+                    args.category) and validate_date(args.date)):
                 print("Ошибка валидации данных.")
                 sys.exit(1)
             dt = datetime.strptime(args.date, "%Y-%m-%d").date()
@@ -85,14 +91,24 @@ def main():
 
         elif args.command == "list":
             result = service.get_all()
+
+            # Последовательное комбинирование фильтров
             if args.category:
-                result = service.filter_by_category(args.category)
-            if args.start_date and args.end_date:
+                result = [t for t in result if t.category == args.category]
+
+            if args.start_date:
                 start = datetime.strptime(args.start_date, "%Y-%m-%d").date()
+                result = [t for t in result if t.date >= start]
+
+            if args.end_date:
                 end = datetime.strptime(args.end_date, "%Y-%m-%d").date()
-                result = service.filter_by_date_range(start, end)
+                result = [t for t in result if t.date <= end]
+
             if args.keyword:
-                result = service.filter_by_keyword(args.keyword)
+                keyword_lower = args.keyword.lower()
+                result = [t for t in result if
+                          keyword_lower in t.category.lower() or (t.comment and keyword_lower in t.comment.lower())]
+
             display_transactions(result)
 
         elif args.command == "stats":
@@ -133,27 +149,70 @@ def main():
             logging.info(f"Экспорт в {args.output}")
 
         elif args.command == "import":
-            import csv
-            from pathlib import Path
             input_path = Path(args.input)
             if not input_path.exists():
                 print(f"Файл {args.input} не найден.")
                 sys.exit(1)
+
+            # Хэш-сет для быстрой дедупликации уже существующих в сервисе записей
+            existing_signatures = {
+                (t.type, t.amount, t.category, t.date, t.comment)
+                for t in service.get_all()
+            }
+
+            imported_count = 0
             with open(input_path, "r", encoding="utf-8") as f:
                 reader = csv.DictReader(f)
                 for row in reader:
                     try:
-                        ttype = row['type']
-                        amount = float(row['amount'])
-                        category = row['category']
-                        dt = datetime.strptime(row['date'], "%Y-%m-%d").date()
+                        ttype = row.get('type')
+                        amount_str = row.get('amount')
+                        category = row.get('category')
+                        date_str = row.get('date')
                         comment = row.get('comment')
-                        if validate_type(ttype) and validate_amount(amount) and validate_category(category):
-                            service.add_transaction(ttype, amount, category, dt, comment)
-                    except (KeyError, ValueError):
-                        logging.warning(f"Пропущена строка: {row}")
+
+                        # 1. Валидация полей (проверка типов)
+                        if not (ttype and amount_str and category and date_str):
+                            logging.warning(f"Пропущена строка из-за отсутствия обязательных полей: {row}")
+                            continue
+
+                        try:
+                            amount = float(amount_str)
+                        except ValueError:
+                            logging.warning(f"Пропущена строка: неверный формат суммы '{amount_str}' в {row}")
+                            continue
+
+                        # 2. Бизнес-валидация значений
+                        if not validate_type(ttype):
+                            logging.warning(f"Пропущена строка: неизвестный тип '{ttype}' в {row}")
+                            continue
+                        if not validate_amount(amount):
+                            logging.warning(f"Пропущена строка: отрицательная или нулевая сумма '{amount}' в {row}")
+                            continue
+                        if not validate_category(category):
+                            logging.warning(f"Пропущена строка: пустая категория в {row}")
+                            continue
+                        if not validate_date(date_str):
+                            logging.warning(f"Пропущена строка: неверный формат даты '{date_str}' в {row}")
+                            continue
+
+                        dt = datetime.strptime(date_str, "%Y-%m-%d").date()
+
+                        # 3. Дедупликация (проверяем, импортировали ли уже это)
+                        signature = (ttype, amount, category, dt, comment)
+                        if signature in existing_signatures:
+                            logging.info(f"Дубликат пропущен при импорте: {row}")
+                            continue
+
+                        service.add_transaction(ttype, amount, category, dt, comment)
+                        existing_signatures.add(signature)
+                        imported_count += 1
+
+                    except Exception as e:
+                        logging.warning(f"Ошибка при обработке строки {row}: {e}")
+
             save_transactions(service.get_all())
-            print("Импорт завершён.")
+            print(f"Импорт завершён. Успешно добавлено транзакций: {imported_count}")
 
         else:
             parser.print_help()
@@ -162,6 +221,7 @@ def main():
         logging.error(f"Ошибка: {e}")
         print(f"Произошла ошибка. Подробности в logs/app.log")
         sys.exit(1)
+
 
 if __name__ == "__main__":
     main()
